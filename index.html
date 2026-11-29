@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
+    <script>try{if(localStorage.getItem('elhelal_exhibition_theme')!=='dark')document.documentElement.classList.add('light');}catch(e){document.documentElement.classList.add('light');}</script>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>الهلال للتجارة والتوريدات - تسجيل زوار المعرض والماسح الضوئي</title>
@@ -1290,7 +1291,7 @@
 
         // --- APP STATE ---
         let currentLang = 'ar';
-        let currentTheme = 'dark';
+        let currentTheme = 'light';
         let currentDay = 1;
         let selectedInterests = [];
         let countdownTimer = null;
@@ -1404,7 +1405,7 @@
         }
 
         window.onload = function() {
-            const savedTheme = localStorage.getItem(STORAGE_KEY_THEME) || 'dark';
+            const savedTheme = localStorage.getItem(STORAGE_KEY_THEME) || 'light';
             applyTheme(savedTheme);
 
             const savedDay = localStorage.getItem(STORAGE_KEY_DAY);
@@ -1420,7 +1421,7 @@
 
         // --- LIGHT / DARK THEME SWITCHER ---
         function applyTheme(theme) {
-            currentTheme = (theme === 'light') ? 'light' : 'dark';
+            currentTheme = (theme === 'dark') ? 'dark' : 'light';
             const root = document.documentElement;
             const sunIcon = document.getElementById('themeIconSun');
             const moonIcon = document.getElementById('themeIconMoon');
