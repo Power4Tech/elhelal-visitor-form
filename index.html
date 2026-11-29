@@ -806,6 +806,11 @@
                             <span data-i18n="exportBtn">تصدير إكسيل (CSV)</span>
                         </button>
 
+                        <button onclick="exportToOdooCSV()" class="bg-purple-700 hover:bg-purple-600 text-white font-bold text-xs sm:text-sm px-4 py-2.5 rounded-xl shadow transition-colors flex items-center gap-1.5">
+                            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path></svg>
+                            <span data-i18n="exportOdooBtn">تصدير Odoo CRM</span>
+                        </button>
+
                         <button onclick="loadDemoData()" class="bg-navy-800 hover:bg-slate-700 border border-slate-700 text-amber-400 font-bold text-xs px-3 py-2.5 rounded-xl transition-colors flex items-center gap-1" title="تحميل زوار تجريبيين">
                             <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 6v6m0 0v6m0-6h6m-6 0H6"></path></svg>
                             <span data-i18n="demoBtn">عينة تجريبية</span>
@@ -1172,6 +1177,7 @@
                 filterAllDays: "جميع الأيام",
                 filterAllInterests: "جميع الاهتمامات",
                 exportBtn: "تصدير إكسيل (CSV)",
+                exportOdooBtn: "تصدير Odoo CRM",
                 demoBtn: "عينة تجريبية",
                 thDate: "التاريخ واليوم",
                 thName: "الاسم",
@@ -1248,6 +1254,7 @@
                 filterAllDays: "All Days",
                 filterAllInterests: "All Interests",
                 exportBtn: "Export Excel (CSV)",
+                exportOdooBtn: "Export Odoo CRM",
                 demoBtn: "Sample Leads",
                 thDate: "Date & Day",
                 thName: "Name",
@@ -1559,6 +1566,12 @@
             }
         }
 
+        function setVisitorCardUrl(id, url) {
+            const list = getVisitors();
+            const v = list.find(x => x.id === id);
+            if (v && v.cardUrl !== url) { v.cardUrl = url; saveVisitors(list); }
+        }
+
         async function flushSyncQueue() {
             if (!SYNC_URL || syncInFlight) return;
             if (navigator.onLine === false) { updateSyncBadge(); return; }
@@ -1567,7 +1580,13 @@
                 let q = getSyncQueue();
                 while (q.length > 0) {
                     const payload = Object.assign({ token: SYNC_TOKEN }, q[0]);
+                    if (payload.hasCardImage) {
+                        try {
+                            payload.cardImage = (await getCardImageFromDb(payload.id)) || ((getVisitors().find(x => x.id === payload.id) || {}).cardImageFallback) || '';
+                        } catch (e) { payload.cardImage = ''; }
+                    }
                     let ok = false;
+                    let cardUrl = '';
                     try {
                         const res = await fetch(SYNC_URL, {
                             method: 'POST',
@@ -1576,10 +1595,12 @@
                         });
                         const data = await res.json();
                         ok = !!(data && data.ok);
+                        cardUrl = (data && data.url) || '';
                     } catch (e) {
                         ok = false;
                     }
                     if (!ok) break;
+                    if (cardUrl) setVisitorCardUrl(payload.id, cardUrl);
                     q = getSyncQueue().filter(p => p.id !== payload.id);
                     saveSyncQueue(q);
                     updateSyncBadge();
@@ -1595,6 +1616,10 @@
             if (!localStorage.getItem(STORAGE_KEY_SYNC_BOOT)) {
                 getVisitors().slice().reverse().forEach(enqueueSync);
                 localStorage.setItem(STORAGE_KEY_SYNC_BOOT, '1');
+            }
+            if (!localStorage.getItem('elhelal_sync_images_boot')) {
+                getVisitors().filter(v => v.hasCardImage && !v.cardUrl).slice().reverse().forEach(enqueueSync);
+                localStorage.setItem('elhelal_sync_images_boot', '1');
             }
             updateSyncBadge();
             flushSyncQueue();
@@ -2430,6 +2455,44 @@
         }
 
         // --- CSV EXPORT WITH UTF-8 BOM (ARABIC EXCEL SUPPORT) ---
+        // --- ODOO CRM EXPORT (crm.lead import format) ---
+        function exportToOdooCSV() {
+            const visitors = getVisitors();
+            if (visitors.length === 0) return;
+
+            const headers = ['Opportunity', 'Type', 'Contact Name', 'Company Name', 'Job Position', 'Email', 'Phone', 'Tags', 'Notes'];
+            const esc = (val) => '"' + String(val == null ? '' : val).replace(/"/g, '""') + '"';
+            const tagsFor = (code) => {
+                const t = ['Exhibition'];
+                if (code === 'Power' || code === 'Both') t.push('Power & Electricity');
+                if (code === 'Data' || code === 'Both') t.push('Data & Networks');
+                return t.join(',');
+            };
+
+            const rows = visitors.map(v => {
+                const name = v.company ? (v.company + ' - ' + v.fullName) : v.fullName;
+                const notes = [
+                    'Interest: ' + interestLabel(v.interest),
+                    'Exhibition day: ' + v.day,
+                    'Registered: ' + new Date(v.timestamp).toLocaleString('en-GB'),
+                    v.notes ? 'Notes: ' + v.notes : '',
+                    v.cardUrl ? 'Business card: ' + v.cardUrl : ''
+                ].filter(Boolean).join('\n');
+                return [name, 'Opportunity', v.fullName, v.company, v.jobTitle, v.email, v.phone, tagsFor(v.interest), notes].map(esc).join(',');
+            });
+
+            const csvContent = '\uFEFF' + [headers.join(','), ...rows].join('\r\n');
+            const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+            const url = URL.createObjectURL(blob);
+            const link = document.createElement('a');
+            link.href = url;
+            link.download = 'ElHelal_Odoo_CRM_Leads_' + new Date().toISOString().slice(0, 10) + '.csv';
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+            URL.revokeObjectURL(url);
+        }
+
         function exportToCSV() {
             const visitors = getVisitors();
             if (visitors.length === 0) return;
