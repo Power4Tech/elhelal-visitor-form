@@ -1417,6 +1417,7 @@
             if (!localStorage.getItem(STORAGE_KEY_VISITORS)) {
                 localStorage.setItem(STORAGE_KEY_VISITORS, JSON.stringify([]));
             }
+            bootstrapSync();
         };
 
         // --- LIGHT / DARK THEME SWITCHER ---
@@ -1480,6 +1481,125 @@
             if (!document.getElementById('adminView').classList.contains('hidden')) {
                 renderAdminTable();
             }
+        }
+
+        // --- INTEREST LABELS (used by CSV export and cloud sync) ---
+        function interestLabel(code) {
+            if (code === 'Power') return 'Power & Electricity | حلول الطاقة والكهرباء';
+            if (code === 'Data') return 'Data & Networks | حلول البيانات والشبكات';
+            if (code === 'Both') return 'Both | كلا المجالين';
+            return code || '';
+        }
+
+        // --- CENTRAL SYNC (Google Sheets via Apps Script) ---
+        const SYNC_URL = 'https://script.google.com/macros/s/AKfycbwVBSu0SvF9OSpZYTRlG-Q5drHv7aw4QszWsvqLF_6ms9tpch335G0gV0m3YvKGFWBnSw/exec';
+        const SYNC_TOKEN = 'elhl-7Qm4Xk9RtB2vNc8Zp3Lw5Hd';
+        const STORAGE_KEY_SYNC_QUEUE = 'elhelal_sync_queue';
+        const STORAGE_KEY_SYNC_BOOT = 'elhelal_sync_bootstrapped';
+        const STORAGE_KEY_DEVICE = 'elhelal_device_id';
+        let syncInFlight = false;
+
+        function getDeviceId() {
+            let id = localStorage.getItem(STORAGE_KEY_DEVICE);
+            if (!id) {
+                id = 'D-' + Math.random().toString(36).slice(2, 8).toUpperCase();
+                localStorage.setItem(STORAGE_KEY_DEVICE, id);
+            }
+            return id;
+        }
+
+        function getSyncQueue() {
+            try { return JSON.parse(localStorage.getItem(STORAGE_KEY_SYNC_QUEUE) || '[]'); } catch (e) { return []; }
+        }
+
+        function saveSyncQueue(q) {
+            localStorage.setItem(STORAGE_KEY_SYNC_QUEUE, JSON.stringify(q));
+        }
+
+        function buildSyncPayload(v) {
+            return {
+                id: v.id,
+                timestamp: v.timestamp,
+                day: v.day,
+                fullName: v.fullName,
+                company: v.company,
+                jobTitle: v.jobTitle,
+                phone: v.phone,
+                email: v.email,
+                interest: interestLabel(v.interest),
+                notes: v.notes,
+                hasCardImage: !!v.hasCardImage,
+                device: getDeviceId()
+            };
+        }
+
+        function enqueueSync(visitor) {
+            if (!SYNC_URL) return;
+            const q = getSyncQueue();
+            if (!q.some(p => p.id === visitor.id)) {
+                q.push(buildSyncPayload(visitor));
+                saveSyncQueue(q);
+            }
+            updateSyncBadge();
+        }
+
+        function updateSyncBadge() {
+            const el = document.getElementById('syncStatus');
+            if (!el) return;
+            if (!SYNC_URL) { el.classList.add('hidden'); return; }
+            el.classList.remove('hidden');
+            const n = getSyncQueue().length;
+            const ar = (typeof currentLang !== 'undefined' && currentLang === 'ar');
+            if (n === 0) {
+                el.textContent = ar ? '☁ متزامن' : '☁ Synced';
+                el.style.background = 'rgba(22,101,52,0.85)';
+            } else {
+                el.textContent = ar ? ('☁ بانتظار المزامنة (' + n + ')') : ('☁ Pending sync (' + n + ')');
+                el.style.background = 'rgba(180,83,9,0.9)';
+            }
+        }
+
+        async function flushSyncQueue() {
+            if (!SYNC_URL || syncInFlight) return;
+            if (navigator.onLine === false) { updateSyncBadge(); return; }
+            syncInFlight = true;
+            try {
+                let q = getSyncQueue();
+                while (q.length > 0) {
+                    const payload = Object.assign({ token: SYNC_TOKEN }, q[0]);
+                    let ok = false;
+                    try {
+                        const res = await fetch(SYNC_URL, {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                            body: JSON.stringify(payload)
+                        });
+                        const data = await res.json();
+                        ok = !!(data && data.ok);
+                    } catch (e) {
+                        ok = false;
+                    }
+                    if (!ok) break;
+                    q = getSyncQueue().filter(p => p.id !== payload.id);
+                    saveSyncQueue(q);
+                    updateSyncBadge();
+                }
+            } finally {
+                syncInFlight = false;
+                updateSyncBadge();
+            }
+        }
+
+        function bootstrapSync() {
+            if (!SYNC_URL) return;
+            if (!localStorage.getItem(STORAGE_KEY_SYNC_BOOT)) {
+                getVisitors().slice().reverse().forEach(enqueueSync);
+                localStorage.setItem(STORAGE_KEY_SYNC_BOOT, '1');
+            }
+            updateSyncBadge();
+            flushSyncQueue();
+            setInterval(flushSyncQueue, 60000);
+            window.addEventListener('online', flushSyncQueue);
         }
 
         // --- STORAGE HELPERS ---
@@ -1624,6 +1744,8 @@
             const visitors = getVisitors();
             visitors.unshift(visitor);
             saveVisitors(visitors);
+            enqueueSync(visitor);
+            flushSyncQueue();
 
             showThankYouModal(visitor.fullName);
         }
@@ -2324,7 +2446,7 @@
                 escapeCsv(v.jobTitle),
                 escapeCsv(v.phone),
                 escapeCsv(v.email),
-                escapeCsv(v.interest),
+                escapeCsv(interestLabel(v.interest)),
                 escapeCsv(v.notes),
                 escapeCsv(v.hasCardImage ? 'Yes' : 'No')
             ].join(','));
@@ -2397,5 +2519,6 @@
             });
         }
     </script>
+    <div id="syncStatus" class="hidden fixed bottom-2 left-2 text-[10px] px-2.5 py-1 rounded-full text-white pointer-events-none" style="z-index:40;opacity:.85;background:rgba(22,101,52,0.85)"></div>
 </body>
 </html>
